@@ -79,6 +79,14 @@ static void ff_commands(void) {
  assert(strstr(captured,"cycle=9 index=0 kind=2 initiator=135 responder=141"));
  uwb_config_t saved=current;uwb_runtime_init();assert(uwb_config_equal(&current,&saved));
  command("on");assert(started);unsigned writes=nvWrites;command("plan set ff off");assert(writes==nvWrites);
+ assert(multiReceiver.planRadio.fingerprint==0xec2b4b2a);
+ command("off");command("plan rlrs 141 142");persisted();
+ assert(mulRangingPlanVersion(&current.plan)==6&&mulRangingPlanFingerprint(&current.plan)==0xcd303f83);
+ command("on");assert(started&&multiReceiver.planRadio.fingerprint==0xcd303f83);
+ mulTelemetry_t quality;assert(mul_plan_radio_quality(&quality)&&quality.planQuality.fingerprint==0xcd303f83);
+ uwb_runtime_init();assert(started&&multiReceiver.planRadio.fingerprint==0xcd303f83);
+ command("off");command("plan rlrs 141");command("on");
+ assert(started&&multiReceiver.planRadio.fingerprint==0xec2b4b2a);
  command("off");command("plan set ar off");persisted();
  for(unsigned cycle=0;cycle<6;cycle++) {
   mulRangingOperation_t op;assert(mulRangingPlanOperation(&current.plan,cycle,0,&op));
