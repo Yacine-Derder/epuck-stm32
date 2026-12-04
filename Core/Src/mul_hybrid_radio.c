@@ -63,7 +63,7 @@ void mul_hybrid_radio_configure(const uwb_config_t *c) {
  memset(&multiReceiver,0,sizeof(multiReceiver));
  if(c->plan_selected)(void)mulMultiReceiverInitPlan(&multiReceiver,&hybridConfig.plan,receiver,c->mode==5);
  else if(c->schedule.profile>=MUL_PROFILE_MULTI)(void)mulMultiReceiverInit(&multiReceiver,&c->schedule,receiver,c->mode==5);
- mul_plan_radio_configure(c->plan_selected?&hybridConfig.plan:NULL,(uint8_t)c->node,&multiReceiver.rate,c->samples!=0);
+ mul_plan_radio_configure(multiReceiver.planRadio.plan,(uint8_t)c->node,&multiReceiver.rate,c->samples!=0);
  uwb_config_effective_clock(c,&hybridReceiver.clockConfig);uwb_config_effective_clock(c,&multiReceiver.clockConfig);
 }
 void mul_hybrid_radio_suspend(void) {
@@ -77,7 +77,7 @@ void mul_hybrid_radio_status(char *line,size_t capacity) {
  if(hybridConfig.plan_selected||hybridConfig.schedule.profile>=MUL_PROFILE_MULTI) {
   snprintf(line,capacity,"MULTI passive=%u count=%u slot_ms=%u cycle_ms=%u revision=%lu hash=%08lX cycle=%lu seen=0x%02X rx=%lu reject=%lu vectors=%lu mismatch=%lu duplicate=%lu late=%lu phy=%lu timeout=%lu",
    !(hybridConfig.plan_selected&&(hybridConfig.plan.enabled&MUL_PLAN_AR)),multiReceiver.schedule.count,multiReceiver.schedule.slotMs,multiReceiver.schedule.periodMs,
-   (unsigned long)multiReceiver.schedule.revision,(unsigned long)(multiReceiver.plan?mulRangingPlanFingerprint(multiReceiver.plan):mulScheduleFingerprint(&multiReceiver.schedule)),
+   (unsigned long)multiReceiver.schedule.revision,(unsigned long)(multiReceiver.planRadio.plan?multiReceiver.planRadio.fingerprint:multiReceiver.scheduleFingerprint),
    (unsigned long)multiReceiver.cycle,multiReceiver.seenMask,(unsigned long)multiReceiver.received,(unsigned long)multiReceiver.rejected,
    (unsigned long)multiReceiver.cycles,(unsigned long)multiReceiver.mismatches,(unsigned long)multiReceiver.duplicates,
    (unsigned long)multiReceiver.late,(unsigned long)hybridErrors,(unsigned long)hybridTimeouts);return;
@@ -169,7 +169,7 @@ static void publishPlanRecords(void) {
   mulTelemetry_t record={.type=mulTlmPlanRx,.quality=4,.peer=raw.frame[raw.tx?5:13],.remoteRadio=1,
    .flags=mulTlmStampValid|(raw.tx?mulTlmTx:0),.transaction=cycle,.uptimeMs=raw.observedMs,
    .legacyLength=90,.legacyRx=raw.marker,.captureAgeMs=raw.captureAgeMs,.legacySlotMs=hybridConfig.plan.broadcast.slotMs,
-   .scheduleFingerprint=mulRangingPlanFingerprint(&hybridConfig.plan),.scheduleRevision=hybridConfig.plan.broadcast.revision,.ratePolicy=hybridConfig.mode==5};
+   .scheduleFingerprint=multiReceiver.planRadio.fingerprint,.scheduleRevision=hybridConfig.plan.broadcast.revision,.ratePolicy=hybridConfig.mode==5};
   memcpy(record.legacyFrame,raw.frame,90);uwb_runtime_publish(&record);
  }
 }
@@ -221,7 +221,7 @@ static void multiProcess(void) {
    mulTelemetry_t record={.type=hybridConfig.plan_selected?mulTlmPlanRx:mulTlmMultiRx,.quality=hybridConfig.plan_selected?4:hybridConfig.schedule.profile==MUL_PROFILE_EXPERIMENTAL?3:0,.peer=frame[13],.remoteRadio=1,.flags=mulTlmStampValid,
     .transaction=out.broadcast.packet.sequence,.uptimeMs=now,.legacyLength=(uint8_t)bytes,.legacyRx=rx,
     .captureAgeMs=(uint16_t)age,.legacySlotMs=multiReceiver.schedule.slotMs,
-    .scheduleFingerprint=multiReceiver.plan?mulRangingPlanFingerprint(multiReceiver.plan):mulScheduleFingerprint(&multiReceiver.schedule),.scheduleRevision=multiReceiver.schedule.revision,
+    .scheduleFingerprint=multiReceiver.planRadio.plan?multiReceiver.planRadio.fingerprint:multiReceiver.scheduleFingerprint,.scheduleRevision=multiReceiver.schedule.revision,
     .ratePolicy=hybridConfig.mode==5};
    memcpy(record.legacyFrame,frame,bytes);uwb_runtime_publish(&record);
   }else if(!shape)multiReceiver.rejected++;

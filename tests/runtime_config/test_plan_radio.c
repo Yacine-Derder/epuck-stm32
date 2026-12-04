@@ -21,7 +21,7 @@ int main(void) {
   assert(mulRangingPlanVersion(&current.plan)==(policy==3?5:policy==2?4:policy?3:2));
   unsigned writes=nvWrites;uwb_runtime_init();assert(current.plan_selected&&!current.rf_enabled&&nvWrites==writes);command("on");
   writes=nvWrites;uwb_runtime_init();assert(started&&current.rf_enabled&&current.plan_selected&&nvWrites==writes);
-  assert(started&&current.rf_enabled&&multiReceiver.plan==&hybridConfig.plan&&multiReceiver.schedule.count==counts[trial]);
+  assert(started&&current.rf_enabled&&multiReceiver.planRadio.plan==&hybridConfig.plan&&multiReceiver.schedule.count==counts[trial]);
   assert(multiReceiver.clockConfig.periodMs==period&&!current.schedule.profile&&current.slot_ms==10);
   unsigned transmissions=starts;uint32_t hash=mulRangingPlanFingerprint(&active.plan);
   writes=nvWrites;command("plan set reply_ms 10");assert(nvWrites==writes);

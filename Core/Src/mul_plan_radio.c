@@ -8,6 +8,7 @@
 #define RX_EVENTS (SYS_STATUS_ALL_RX_GOOD|SYS_STATUS_ALL_RX_TO|SYS_STATUS_ALL_RX_ERR|DWT_INT_RXOVRR_BIT_MASK)
 static struct {
  const mulRangingPlan_t *plan;const mulClock_t *clock;
+ uint32_t fingerprint;mulPlanTwrBinding_t binding;
  uint64_t stamps[6],expected,deadline,end,referenceEpoch;
  mulPower_t power[3];
  uint32_t cycle,retired,attempts,completed,rejected,aborted,measuredMs;
@@ -37,7 +38,10 @@ void mul_plan_radio_suspend(void){if(ar.resultReady)ar.resultDropped++;ar.active
 bool mul_plan_radio_busy(void){return ar.active;}
 void mul_plan_radio_configure(const mulRangingPlan_t *plan,uint8_t local,const mulClock_t *clock,bool trace) {
  memset(&ar,0,sizeof(ar));ar.local=local;ar.clock=clock;ar.trace=trace;ar.lastOp=255;
- if(plan&&!mulRangingPlanValidate(plan,NULL)){ar.plan=plan;ar.enabled=(plan->enabled&MUL_PLAN_AR)!=0;}
+ mulPlanRadio_t radio;
+ if(mulPlanRadioBind(&radio,plan)) {
+  ar.plan=plan;ar.fingerprint=radio.fingerprint;ar.enabled=(plan->enabled&MUL_PLAN_AR)!=0;
+ }
 }
 bool mul_plan_radio_reset_stats(void) {
  if(ar.active)return false;
@@ -48,14 +52,14 @@ bool mul_plan_radio_quality(mulTelemetry_t *out) {
  if(!out||!ar.plan)return false;
  *out=(mulTelemetry_t){.type=mulTlmPlanQuality,.quality=4,.peer=255,.remoteRadio=1,
   .attempts=ar.attempts,.completed=ar.completed,.aborted=ar.aborted,.rejected=ar.rejected,.invalid=ar.invalid,.radioErrors=ar.radioErrors,.timeouts=ar.timeouts,
-  .planQuality={.fingerprint=mulRangingPlanFingerprint(ar.plan),.revision=ar.plan->broadcast.revision,.cycle=ar.cycle,
+  .planQuality={.fingerprint=ar.fingerprint,.revision=ar.plan->broadcast.revision,.cycle=ar.cycle,
    .resultDropped=ar.resultDropped,.rawDropped=ar.rawDropped,.late=ar.late,.reset=ar.reset,.active=ar.active,.pending=ar.pending,.reference=ar.reference,
    .lastReason=ar.lastReason,.operation=ar.active?ar.operation:ar.lastOp,.stage=ar.active?ar.stage:ar.lastStage,.enabled=ar.enabled}};return true;
 }
 static void capture(const uint8_t *frame,uint64_t marker,uint32_t observed,bool tx) {
  if(!ar.trace||frame[84]!=MUL_PLAN_RADIO_VERSION||frame[85]>=32)return;
  uint32_t hash=0;for(unsigned i=0;i<4;i++)hash|=(uint32_t)frame[86+i]<<(8*i);
- if(hash!=mulRangingPlanFingerprint(ar.plan))return;
+ if(hash!=ar.fingerprint)return;
  if(ar.rawCount==2){ar.rawDropped++;return;}
  mulPlanRawRecord_t *r=&ar.raw[(ar.rawHead+ar.rawCount)%2];ar.rawCount++;
  int64_t age=mulTimestampDifference(nowStamp(),marker);
@@ -78,7 +82,7 @@ bool mul_plan_radio_take_result(mulPlanRangeResult_t *out) {
 static void commitResult(void) {
  mulRangingOperation_t op;(void)mulRangingPlanOperation(ar.plan,ar.cycle,ar.operation,&op);
  if(ar.resultReady)ar.resultDropped++;
- ar.result=(mulPlanRangeResult_t){.cycle=ar.cycle,.measuredMs=ar.measuredMs,.fingerprint=mulRangingPlanFingerprint(ar.plan),
+ ar.result=(mulPlanRangeResult_t){.cycle=ar.cycle,.measuredMs=ar.measuredMs,.fingerprint=ar.fingerprint,
   .revision=ar.plan->broadcast.revision,.replyMs=ar.plan->replyMs,.rawTof=ar.rawTof,.tof=ar.tof,.operation=ar.operation,.initiator=op.initiator,.responder=op.responder};
  memcpy(ar.result.stamps,ar.stamps,sizeof(ar.stamps));memcpy(ar.result.power,ar.power,sizeof(ar.power));ar.resultReady=true;
 }
@@ -100,7 +104,7 @@ static bool sendReply(mulTwrType_t type,uint64_t received) {
  mulTwrPacket_t p={.type=type,.id=ar.cycle,.txTimestamp=ar.expected};
  memcpy(p.stamps,ar.stamps,sizeof(p.stamps));memcpy(p.power,ar.power,sizeof(p.power));
  uint8_t frame[MUL_MULTI_TWR_BYTES];
- if(!mulPlanTwrEncode(frame,ar.plan,ar.operation,&p)||dwt_writetxdata(sizeof(frame),frame,0)!=DWT_SUCCESS){cancel(mulArEncode);return false;}
+ if(!mulPlanTwrEncodeBound(frame,&ar.binding,&p)||dwt_writetxdata(sizeof(frame),frame,0)!=DWT_SUCCESS){cancel(mulArEncode);return false;}
  dwt_writetxfctrl(sizeof(frame)+2,0,1);dwt_setrxaftertxdelay(0);
  if(mulTimestampDifference(raw,nowStamp())<(int64_t)lead){cancel(mulArLate);return false;}
  ar.stage=(uint8_t)type;ar.pending=true;
@@ -108,7 +112,7 @@ static bool sendReply(mulTwrType_t type,uint64_t received) {
  if(dwt_starttx(DWT_START_TX_DELAYED|DWT_RESPONSE_EXPECTED)!=DWT_SUCCESS){cancel(mulArStart);return false;}
  return true;
 }
-static bool window(unsigned index,uint32_t now,uint64_t *start,uint64_t *end) {
+static bool window(unsigned index,uint32_t now,uint64_t *start,uint64_t *end,mulPlanTwrBinding_t *binding) {
  mulRangingOperation_t op;
  if(!ar.reference||!ar.clock||ar.clock->sequence!=ar.cycle||!mulRangingPlanOperation(ar.plan,ar.cycle,index,&op)||
    op.kind!=MUL_PLAN_AR||op.responder!=ar.local)return false;
@@ -116,19 +120,23 @@ static bool window(unsigned index,uint32_t now,uint64_t *start,uint64_t *end) {
  if(!mulClockMapRefToFollower(ar.clock,mulTimestampMask(ar.clock->referenceTx+usDtu(op.startUs)),now,&mapped))return false;
  *start=mapped.timestamp;
  if(!mulClockMapRefToFollower(ar.clock,mulTimestampMask(ar.clock->referenceTx+usDtu(op.endUs)),now,&mapped))return false;
- *end=mapped.timestamp;return true;
+ *end=mapped.timestamp;
+ if(!mulNetworkInit(&binding->network,op.initiator,op.responder))return false;
+ binding->network.slotMs=ar.plan->broadcast.slotMs;
+ binding->cycle=ar.cycle;binding->operation=(uint8_t)index;binding->fingerprint=ar.fingerprint;
+ return true;
 }
 static void receive(const uint8_t *frame,uint64_t rx,uint32_t now) {
- unsigned index=frame[85];mulTwrPacket_t p;uint64_t start,end;
- if(index>=MUL_PLAN_MAX_OPERATIONS||!window(index,now,&start,&end)||
-   !mulPlanTwrDecode(ar.plan,ar.cycle,index,frame,MUL_MULTI_TWR_BYTES,&p)||
+ unsigned index=frame[85];mulTwrPacket_t p;uint64_t start,end;mulPlanTwrBinding_t binding;
+ if(index>=MUL_PLAN_MAX_OPERATIONS||!window(index,now,&start,&end,&binding)||
+   !mulPlanTwrDecodeBound(&binding,frame,MUL_MULTI_TWR_BYTES,&p)||
    mulTimestampDifference(rx,start)<0||mulTimestampDifference(rx,end)>=0||
    mulTimestampDifference(nowStamp(),rx)<0||mulTimestampDifference(nowStamp(),rx)>15*(int64_t)DTU_MS) {
   reject();return;
  }
  if(p.type==mulTwrPoll&&!ar.active) {
   uint32_t bit=UINT32_C(1)<<index;if(ar.retired&bit){reject();return;}
-  ar.retired|=bit;ar.operation=(uint8_t)index;ar.end=end;ar.active=true;ar.attempts++;
+  ar.binding=binding;ar.retired|=bit;ar.operation=(uint8_t)index;ar.end=end;ar.active=true;ar.attempts++;
   memset(ar.stamps,0,sizeof(ar.stamps));memset(ar.power,0,sizeof(ar.power));
   ar.stamps[0]=p.stamps[0];ar.stamps[1]=rx;ar.power[0]=unsupported();sendReply(mulTwrResponse,rx);return;
  }
@@ -172,7 +180,7 @@ bool mul_plan_radio_process(uint32_t now,uint32_t status) {
   if(ar.trace) {
    mulTwrPacket_t packet={.type=(mulTwrType_t)ar.stage,.id=ar.cycle,.txTimestamp=ar.expected};uint8_t frame[90];
    memcpy(packet.stamps,ar.stamps,sizeof(packet.stamps));memcpy(packet.power,ar.power,sizeof(packet.power));
-   if(mulPlanTwrEncode(frame,ar.plan,ar.operation,&packet))capture(frame,ar.expected,now,true);
+   if(mulPlanTwrEncodeBound(frame,&ar.binding,&packet))capture(frame,ar.expected,now,true);
   }
   ar.pending=false;ar.stage=ar.stage==mulTwrResponse?mulTwrFinal:mulTwrResult;
  }

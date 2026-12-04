@@ -827,3 +827,10 @@ The linked image is171000Flash/44272RAM bytes; load segments stay below the
 configuration sectors. No stack reservation is reduced. See the LPS repository's
 `docs/mul_logging.md` for the common operator-only deployment and30-second
 four-robot55ADA235 validation procedure. No hardware was accessed for these checks.
+
+RF5 activation binds the validated plan identity while RX is stopped. The
+DW3000 receiver, responder, and telemetry reuse that identity through the run.
+OFF suspends packet processing, and the next ON or reboot rebuilds the binding
+from the selected plan. Replay restores the same identity from the original
+embedded plan bytes. Existing journal entries and RF5/telemetry frames remain
+compatible.

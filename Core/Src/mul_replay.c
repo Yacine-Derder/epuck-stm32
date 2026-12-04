@@ -117,7 +117,7 @@ bool mulReplayPack(uint8_t out[MUL_REPLAY_BYTES], const mulMultiReceiver_t *s,
   memset(out, 0, MUL_REPLAY_BYTES);
   uint8_t *p = out;
   put(&p, 3, 1);
-  put(&p, s->plan != NULL, 1);
+  put(&p, s->planRadio.plan != NULL, 1);
   put(&p, slot, 1);
   put(&p, s->stationary, 1);
   put(&p, s->cycle, 4);
@@ -130,8 +130,8 @@ bool mulReplayPack(uint8_t out[MUL_REPLAY_BYTES], const mulMultiReceiver_t *s,
   put(&p, sourceVersion, 1);
   put(&p, 0, 1);
   put(&p, s->cycleStartMs, 4);
-  if (s->plan) {
-    if (!mulRangingPlanEncode(p, s->plan))
+  if (s->planRadio.plan) {
+    if (!mulRangingPlanEncode(p, s->planRadio.plan))
       return false;
   } else if (!mulScheduleEncode(p, &s->schedule))
     return false;
@@ -246,12 +246,12 @@ bool mulReplayUnpack(const uint8_t in[MUL_REPLAY_BYTES], mulMultiReceiver_t *s,
   p += 2;
   s->cycleStartMs = get(&p, 4);
   if (planned) {
-    if (!mulRangingPlanDecode(p, plan))
+    if (!mulRangingPlanDecode(p, plan) || !mulPlanRadioBind(&s->planRadio, plan))
       return false;
-    s->plan = plan;
     s->schedule = plan->broadcast;
   } else if (!mulScheduleDecode(p, &s->schedule))
     return false;
+  s->scheduleFingerprint = mulScheduleFingerprint(&s->schedule);
   p += 64;
   if (*slot == 0 || *slot >= s->schedule.count || count != s->schedule.count ||
       s->seenMask >> count)
