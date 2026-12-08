@@ -30,9 +30,12 @@ int main(void){
  /* HAL backpressure retains a pending record without blocking or corrupting it. */
  cmd("CONTROL_HB");mock_tx3_busy=1;assert(esp_link_telemetry(encoded));
  before=(unsigned)strlen(uart3_output);
+ uint32_t started=esp_uwb_tx_started,completed=esp_uwb_tx_completed;
  for(unsigned i=0;i<100;i++)esp_link_task();
+ assert(esp_uwb_tx_started==started&&esp_uwb_tx_completed==completed);
  assert(esp_telemetry_pending&&strlen(uart3_output)==before);
  mock_tx3_busy=0;esp_link_task();assert(!esp_telemetry_pending&&strstr(uart3_output+before,encoded));
+ assert(esp_uwb_tx_started==started+1&&esp_uwb_tx_completed==completed+1&&esp_uwb_tx_tick==tick);
  /* A full optional debug FIFO cannot starve TDoA; actual replies still win. */
  for(unsigned cycle=0;cycle<100;cycle++) {
    uart3_output[0]=0;cmd("CONTROL_HB");

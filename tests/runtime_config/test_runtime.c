@@ -179,7 +179,9 @@ int main(void) {
  assert(loadedAtBoot&&active.node==0x86&&active.peer==0x84&&generation==77&&nvWrites==beforeWrites&&active.calibration&&active.correction_mm==-1234);
  command("CFG SET wifi on");assert(wifiEnabled&&active.wifi);persisted();
  command("CFG SET telemetry on");tick+=1000;uwb_runtime_task();assert(count&&wifiCount);
- unsigned lost=wifiDrops;tick+=1001;uwb_runtime_task();assert(wifiDrops>lost);
+ unsigned lost=wifiDrops,expired=wifiExpired;
+ tick+=1001;uwb_runtime_task();assert(wifiDrops>lost&&wifiExpired==expired+1);
+ command("TLM STATUS");assert(strstr(captured,"TLM WIFI ms=")&&strstr(captured,"expired=1"));
  command("CFG SET telemetry_format compact");command("CFG SET wifi off");assert(!wifiEnabled);persisted();
  command("off");command("cfg set correction_mm 123");command("cfg set calibration on");
  command("cfg set antenna_offset_mm -50");persisted();

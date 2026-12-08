@@ -33,6 +33,9 @@ static uint8_t esp_byte;
 static char esp_sensor_line[ESP_LINE];
 static uint8_t esp_sensor_pending, esp_uwb_streak;
 static uint32_t esp_sensor_coalesced, esp_sensor_sent, esp_tx_bytes;
+static uint32_t esp_uwb_tx_started;
+static volatile uint32_t esp_uwb_tx_completed, esp_uwb_tx_tick;
+static volatile uint8_t esp_tx_is_uwb;
 
 static volatile uint8_t esp_ring[ESP_RING];
 static volatile uint16_t esp_head, esp_tail;
@@ -88,7 +91,7 @@ void esp_link_set_enabled(uint8_t enabled) {
 #if MUL_UNIVERSAL
   if(!enabled && esp_active) {
     esp_invalidate("telemetry_disabled");HAL_NVIC_DisableIRQ(USART3_IRQn);
-    (void)HAL_UART_Abort(&huart3);esp_active=esp_busy=esp_valid=esp_hb_seen=0;
+    (void)HAL_UART_Abort(&huart3);esp_active=esp_busy=esp_valid=esp_hb_seen=esp_tx_is_uwb=0;
     esp_qhead=esp_qtail=esp_count=0;esp_tail=esp_head;esp_telemetry_pending=esp_sensor_pending=0;
     esp_length=0;esp_cr=esp_discard=esp_fault=esp_tx_fault=0;
   }
@@ -129,6 +132,15 @@ void esp_link_usb_status(void)
 #endif
   snprintf(text,sizeof(text),"[ESP] baud=%lu dma=%u sensor_sent=%lu sensor_coalesced=%lu tx_bytes=%lu",
     (unsigned long)APP_ESP_BAUD,APP_ESP_DMA_RX,(unsigned long)esp_sensor_sent,(unsigned long)esp_sensor_coalesced,(unsigned long)esp_tx_bytes);
+  usb_console_write(text);
+  uint32_t mask=__get_PRIMASK();
+  __disable_irq();
+  uint32_t completed=esp_uwb_tx_completed,tick=esp_uwb_tx_tick;
+  uint8_t inflight=esp_tx_is_uwb;
+  __set_PRIMASK(mask);
+  snprintf(text,sizeof(text),"[ESP] ms=%lu uwb_started=%lu uwb_completed=%lu uwb_last_tc_ms=%lu pending=%u inflight=%u uwb_dropped=%lu",
+    (unsigned long)HAL_GetTick(),(unsigned long)esp_uwb_tx_started,(unsigned long)completed,
+    (unsigned long)tick,esp_telemetry_pending,inflight,(unsigned long)esp_telemetry_drops);
   usb_console_write(text);
 #if APP_ESP_DMA_RX
   snprintf(text,sizeof(text),"[ESP] dma_events=%lu dma_errors=%lu dma_restarts=%lu dma_start_failures=%lu ndtr=%lu",
@@ -305,6 +317,7 @@ uint8_t esp_link_rx_callback(void *uart)
 uint8_t esp_link_tx_callback(void *uart)
 {
   if (uart != &huart3) return 0U;
+  if(esp_tx_is_uwb){++esp_uwb_tx_completed;esp_uwb_tx_tick=HAL_GetTick();esp_tx_is_uwb=0;}
   esp_busy = 0U;
   return 1U;
 }
@@ -470,12 +483,12 @@ void esp_link_task(void)
     uint8_t sensor=esp_sensor_pending && (!esp_telemetry_pending || esp_uwb_streak>=3U);
     if(sensor)snprintf(esp_tx,sizeof(esp_tx),"%s",esp_sensor_line);
     else {memcpy(esp_tx,esp_telemetry_line,310);esp_tx[310]=0;}
-    esp_busy=1;uint16_t length=(uint16_t)strlen(esp_tx);
+    esp_busy=1;esp_tx_is_uwb=!sensor;uint16_t length=(uint16_t)strlen(esp_tx);
     if(HAL_UART_Transmit_IT(&huart3,(uint8_t *)esp_tx,length)==HAL_OK) {
       esp_tx_bytes+=length;
       if(sensor){esp_sensor_pending=0;esp_uwb_streak=0;++esp_sensor_sent;}
-      else {esp_telemetry_pending=0;if(esp_uwb_streak<3U)++esp_uwb_streak;}
-    } else esp_busy=0;
+      else {++esp_uwb_tx_started;esp_telemetry_pending=0;if(esp_uwb_streak<3U)++esp_uwb_streak;}
+    } else {esp_busy=0;esp_tx_is_uwb=0;}
   }
   uint32_t dropped=esp_log_drops;
   if (esp_count < ESP_QUEUE-4U) esp_log_drops=0U; else dropped=0U;

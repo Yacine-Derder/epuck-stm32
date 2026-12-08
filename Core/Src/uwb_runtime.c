@@ -27,7 +27,7 @@ static bool telemetryEssential[TLM_CAPACITY],wifiEssential[TLM_CAPACITY];
 static uint32_t dropped,accepted,telemetrySequence,lastIdleReport;
 static uint64_t telemetryEpoch;
 static char wifiQueue[TLM_CAPACITY][TLM_LENGTH];
-static uint32_t wifiQueuedAt[TLM_CAPACITY],wifiDrops;
+static uint32_t wifiQueuedAt[TLM_CAPACITY],wifiDrops,wifiExpired,wifiHandoff;
 static unsigned wifiHead,wifiTail,wifiCount,wifiHigh;
 static unsigned display,displayIndex;
 static uwb_config_t displayConfig;
@@ -282,8 +282,8 @@ void uwb_runtime_telemetry(const char *line) {
 }
 static void telemetry_task(void) {
   if(wifiCount) {
-    if((uint32_t)(HAL_GetTick()-wifiQueuedAt[wifiTail])>=1000U) {wifiDrops++;wifiTail=(wifiTail+1)%TLM_CAPACITY;wifiCount--;}
-    else if(esp_link_telemetry(wifiQueue[wifiTail])) {wifiTail=(wifiTail+1)%TLM_CAPACITY;wifiCount--;}
+    if((uint32_t)(HAL_GetTick()-wifiQueuedAt[wifiTail])>=1000U) {wifiDrops++;wifiExpired++;wifiTail=(wifiTail+1)%TLM_CAPACITY;wifiCount--;}
+    else if(esp_link_telemetry(wifiQueue[wifiTail])) {wifiHandoff++;wifiTail=(wifiTail+1)%TLM_CAPACITY;wifiCount--;}
   }
   if(active.telemetry&&!started&&(uint32_t)(HAL_GetTick()-lastIdleReport)>=active.telemetry_ms) {
     lastIdleReport=HAL_GetTick();mulTelemetry_t r={.type=mulTlmSummary};uwb_runtime_publish(&r);
@@ -710,7 +710,7 @@ bool uwb_runtime_command(const char *line) {
   if(!strcmp(token[0],"peer")){peer_command(nt,token);return true;}
   if(nt==2&&!strcmp(token[0],"diag")&&!strcmp(token[1],"reset")) {
     if(radioTouched&&!mul_ads_radio_reset_stats())reply("ERR transaction active; retry DIAG RESET when idle");
-    else {dropped=wifiDrops=accepted=0;highWater=count;wifiHigh=wifiCount;esp_link_reset_diagnostics();reply("DIAG counters reset; safety/session/transaction IDs unchanged");}
+    else {dropped=wifiDrops=accepted=wifiExpired=wifiHandoff=0;highWater=count;wifiHigh=wifiCount;esp_link_reset_diagnostics();reply("DIAG counters reset; safety/session/transaction IDs unchanged");}
     return true;
   }
   if(!strcmp(token[0],"help")) {
@@ -735,6 +735,10 @@ bool uwb_runtime_command(const char *line) {
     } else if(nt==2&&!strcmp(token[1],"status")) {
       char text[256];snprintf(text,sizeof(text),"TLM STATUS usb=%u wifi=%u capacity_each=4 high=%u/%u drops=%lu/%lu accepted=%lu uart_errors=%lu uart_drops=%lu",
         count,wifiCount,highWater,wifiHigh,(unsigned long)dropped,(unsigned long)wifiDrops,(unsigned long)accepted,(unsigned long)esp_link_uart_errors(),(unsigned long)esp_link_telemetry_dropped());reply(text);
+      snprintf(text,sizeof(text),"TLM WIFI ms=%lu admitted_to_uart=%lu expired=%lu queue_lost=%lu oldest_ms=%lu",
+        (unsigned long)HAL_GetTick(),(unsigned long)wifiHandoff,(unsigned long)wifiExpired,
+        (unsigned long)(wifiDrops-wifiExpired),
+        (unsigned long)(wifiCount?HAL_GetTick()-wifiQueuedAt[wifiTail]:0U));reply(text);
     } else reply("ERR TLM NEXT | STATUS");
     return true;
   }

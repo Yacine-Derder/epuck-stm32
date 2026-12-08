@@ -109,6 +109,18 @@ static void ownership(void) {
  cmd("STOP"); assert(strcmp(robot_tx,"STOP\n")==0); robot_ack("OK STOP\n");
  assert(strstr(uart3_output,"RSP 0123456789abcdef [MOTOR] OK STOP"));
 }
+static void cancelled_uart_line(void) {
+ open_session();
+ /* ESP teardown marks a partial line invalid even if only the LF was
+  * left. The existing loss handler must issue STOP without executing M. */
+ wifi_arm();
+ char cancelled[80];
+ snprintf(cancelled,sizeof(cancelled),"CMD %s M 511 512\t\nCLOSE %s\n",id,id);
+ wire(cancelled);tasks();
+ assert(!esp_valid&&!strcmp(esp_last_reason,"line_malformed"));
+ assert(!strcmp(robot_tx,"STOP\n"));
+
+}
 static void watchdog(void) {
  open_session(); wifi_arm();
  for(tick=100;tick<=400;tick+=100) { epuck_link_task(); assert(strcmp(robot_tx,"HB\n")==0); robot_ack("OK HB\n"); }
@@ -244,6 +256,7 @@ int main(int argc,char **argv) {
 #if APP_EPUCK_ENABLED && APP_ESP_ENABLED
  assert(argc==2);
  if(strcmp(argv[1],"ownership")==0) ownership();
+ else if(strcmp(argv[1],"cancelled")==0) cancelled_uart_line();
  else if(strcmp(argv[1],"watchdog")==0) watchdog();
  else if(strcmp(argv[1],"faults")==0) faults();
  else if(strcmp(argv[1],"telemetry")==0) telemetry();
